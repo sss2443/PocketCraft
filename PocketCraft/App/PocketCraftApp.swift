@@ -1,0 +1,90 @@
+import SwiftUI
+import UIKit
+
+@main
+struct PocketCraftApp: App {
+    @StateObject private var store = LauncherStore()
+
+    init() {
+        PocketCraftApp.configureAppearance()
+    }
+
+    var body: some Scene {
+        WindowGroup {
+            RootTabView()
+                .environmentObject(store)
+                .preferredColorScheme(.dark)
+                .tint(PCTheme.accent)
+                .onAppear { store.bootstrap() }
+        }
+    }
+
+    static func configureAppearance() {
+        let tab = UITabBarAppearance()
+        tab.configureWithOpaqueBackground()
+        tab.backgroundColor = UIColor(PCTheme.background)
+        tab.shadowColor = .clear
+        UITabBar.appearance().standardAppearance = tab
+        UITabBar.appearance().scrollEdgeAppearance = tab
+
+        let nav = UINavigationBarAppearance()
+        nav.configureWithOpaqueBackground()
+        nav.backgroundColor = UIColor(PCTheme.background)
+        nav.shadowColor = .clear
+        nav.titleTextAttributes = [.foregroundColor: UIColor.white]
+        nav.largeTitleTextAttributes = [.foregroundColor: UIColor.white]
+        UINavigationBar.appearance().standardAppearance = nav
+        UINavigationBar.appearance().compactAppearance = nav
+        UINavigationBar.appearance().scrollEdgeAppearance = nav
+    }
+}
+
+enum PCTheme {
+    static let background = Color(red: 0.05, green: 0.06, blue: 0.08)
+    static let surface = Color(red: 0.10, green: 0.11, blue: 0.15)
+    static let surfaceRaised = Color(red: 0.14, green: 0.16, blue: 0.21)
+    static let stroke = Color.white.opacity(0.08)
+    static let accent = Color(red: 0.36, green: 0.80, blue: 0.42)
+    static let accentDark = Color(red: 0.18, green: 0.44, blue: 0.24)
+    static let warning = Color(red: 0.98, green: 0.75, blue: 0.30)
+    static let danger = Color(red: 0.93, green: 0.33, blue: 0.32)
+    static let textSecondary = Color.white.opacity(0.55)
+    static let mono = Font.system(size: 11, design: .monospaced)
+}
+
+struct CardBackground: ViewModifier {
+    var padding: CGFloat = 16
+
+    func body(content: Content) -> some View {
+        content
+            .padding(padding)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(PCTheme.surface)
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .stroke(PCTheme.stroke, lineWidth: 1)
+            )
+    }
+}
+
+extension View {
+    func card(padding: CGFloat = 16) -> some View {
+        modifier(CardBackground(padding: padding))
+    }
+}
+
+struct RootTabView: View {
+    var body: some View {
+        TabView {
+            LibraryView()
+                .tabItem { Label("实例", systemImage: "square.grid.2x2.fill") }
+            AccountsView()
+                .tabItem { Label("账号", systemImage: "person.crop.circle.fill") }
+            RuntimeView()
+                .tabItem { Label("运行时", systemImage: "cpu.fill") }
+            SettingsView()
+                .tabItem { Label("设置", systemImage: "gearshape.fill") }
+        }
+    }
+}
