@@ -1,0 +1,89 @@
+name: Build unsigned IPA
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Toolchain
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build app
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project PocketCraft.xcodeproj \
+            -target PocketCraft \
+            -configuration Release \
+            -sdk iphoneos \
+            ARCHS=arm64 \
+            ONLY_ACTIVE_ARCH=NO \
+            CONFIGURATION_BUILD_DIR="$PWD/build/Release" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build 2>&1 | tee build.log
+
+      - name: Package unsigned IPA
+        if: success()
+        run: |
+          APP="build/Release/PocketCraft.app"
+          test -d "$APP"
+          rm -rf Payload PocketCraft.ipa
+          mkdir -p Payload
+          cp -R "$APP" Payload/
+          zip -qry PocketCraft.ipa Payload
+          ls -lh PocketCraft.ipa
+
+      - name: Upload IPA artifact
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: PocketCraft-ipa
+          path: PocketCraft.ipa
+
+      - name: Publish release
+        if: success()
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: PocketCraft v1.0.${{ github.run_number }}
+          body: |
+            未签名 IPA，用 SideStore / AltStore / Sideloadly 自签后安装。
+            系统要求：iOS 15+，ARM64 设备。
+          files: PocketCraft.ipa
+
+      - name: Save failure log
+        if: failure()
+        run: |
+          git config user.name "pocketcraft-ci"
+          git config user.email "ci@users.noreply.github.com"
+          git checkout -B ci-logs
+          if [ -f build.log ]; then cp build.log ci-build.log; else echo "no build.log" > ci-build.log; fi
+          git add -f ci-build.log
+          git commit -m "ci: failure log #${{ github.run_number }}" || true
+          git push -f origin ci-logs
+
+      - name: Upload failure log
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: ci-build.log
