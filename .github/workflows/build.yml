@@ -21,6 +21,13 @@ jobs:
         run: |
           xcodebuild -version
           sw_vers
+          python3 --version
+
+      - name: Materialize app icon
+        run: |
+          set -euo pipefail
+          python3 Tools/make_icon.py PocketCraft/Assets.xcassets/AppIcon.appiconset/icon-1024.png
+          shasum -a 256 PocketCraft/Assets.xcassets/AppIcon.appiconset/icon-1024.png
 
       - name: Fetch Java runtimes (8 / 17 / 21 / 25)
         run: |
@@ -66,17 +73,6 @@ jobs:
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGNING_ALLOWED=NO \
             ONLY_ACTIVE_ARCH=NO \
-            archive | xcpretty || xcodebuild \
-            -project PocketCraft.xcodeproj \
-            -scheme PocketCraft \
-            -configuration Release \
-            -sdk iphoneos \
-            -destination 'generic/platform=iOS' \
-            -archivePath "$RUNNER_TEMP/PocketCraft.xcarchive" \
-            CODE_SIGN_IDENTITY="" \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGNING_ALLOWED=NO \
-            ONLY_ACTIVE_ARCH=NO \
             archive
 
       - name: Package IPA
@@ -84,12 +80,15 @@ jobs:
           set -euo pipefail
           APP="$RUNNER_TEMP/PocketCraft.xcarchive/Products/Applications/PocketCraft.app"
           test -d "$APP"
+          echo "-- app icon --"
+          ls -1 "$APP" | grep -i assets || (echo "missing Assets.car"; exit 1)
+          echo "-- libjvm count --"
+          find "$APP/java_runtimes" -name libjvm.dylib | wc -l
           mkdir -p "$RUNNER_TEMP/ipa/Payload"
           cp -R "$APP" "$RUNNER_TEMP/ipa/Payload/"
           cd "$RUNNER_TEMP/ipa"
           zip -qry "$RUNNER_TEMP/PocketCraft.ipa" Payload
           ls -lh "$RUNNER_TEMP/PocketCraft.ipa"
-          unzip -l "$RUNNER_TEMP/PocketCraft.ipa" | grep -c libjvm.dylib
 
       - name: Read version
         id: ver
@@ -99,7 +98,7 @@ jobs:
           B=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" Info.plist)
           echo "version=$V" >> "$GITHUB_OUTPUT"
           echo "build=$B" >> "$GITHUB_OUTPUT"
-          echo "tag=v1.2.${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+          echo "tag=v1.3.${{ github.run_number }}" >> "$GITHUB_OUTPUT"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
@@ -116,11 +115,12 @@ jobs:
           body: |
             PocketCraft 未签名 IPA（arm64，iOS 15.0+）
 
-            - 内置 Java 运行时：**8 / 17 / 21 / 25 四套**（来自 Pojav 系构建产物，每套都有 lib/server/libjvm.dylib）
-            - 首次启动把 Documents/PocketCraft/runtimes 以**符号链接**指向包内，不重复占空间
+            - 内置 Java 运行时：**8 / 17 / 21 / 25 四套**，每套都有 `lib/server/libjvm.dylib`
+            - 首次启动把 `Documents/PocketCraft/runtimes` 以**符号链接**指向包内，不重复占空间
             - 下载页：光影 / 资源包 / 模组 / 数据包（Modrinth 接口）
-            - 地图：填 zip 直链导入到 saves/（Modrinth 无地图分类，不做假目录）
+            - 地图：填 zip 直链导入到 `saves/`（Modrinth 无地图分类，不做假目录）
             - 联机：EasyTier 自定义 ABI 接入页
+            - 图标：`Tools/make_icon.py` 按 16x16 像素图案直接写 PNG，不走生图模型
 
             图形层尚未接入，能识别运行时但看不到游戏画面。
           files: ${{ runner.temp }}/PocketCraft.ipa
