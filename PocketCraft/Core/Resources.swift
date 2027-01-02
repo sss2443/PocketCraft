@@ -6,6 +6,7 @@ enum ResourceKind: String, CaseIterable, Identifiable {
     case shader
     case resourcepack
     case mod
+    case datapack
 
     var id: String { rawValue }
 
@@ -14,6 +15,7 @@ enum ResourceKind: String, CaseIterable, Identifiable {
         case .shader: return "光影"
         case .resourcepack: return "资源包"
         case .mod: return "模组"
+        case .datapack: return "数据包"
         }
     }
 
@@ -22,6 +24,7 @@ enum ResourceKind: String, CaseIterable, Identifiable {
         case .shader: return "shaderpacks"
         case .resourcepack: return "resourcepacks"
         case .mod: return "mods"
+        case .datapack: return "datapacks"
         }
     }
 
@@ -32,6 +35,7 @@ enum ResourceKind: String, CaseIterable, Identifiable {
         case .shader: return "sun.max"
         case .resourcepack: return "photo.on.rectangle"
         case .mod: return "puzzlepiece"
+        case .datapack: return "tablecells"
         }
     }
 }
