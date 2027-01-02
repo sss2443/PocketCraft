@@ -11,8 +11,8 @@
 | 界面 | SwiftUI，五个页签：实例 / 下载 / 联机 / 账号 / 设置 |
 | 实例 | 版本 JSON 拉取、libraries / assets 下载、加载器选择、日志面板 |
 | Java 运行时 | 包内自带 **8 / 17 / 21 / 25** 四套，首次启动以符号链接挂到 Documents |
-| 下载页 | 光影 / 资源包 / 模组 / 数据包，走 Modrinth 公开接口 |
-| 地图 | 填 zip 直链导入到 `saves/`，保留目录结构解包 |
+| 下载页 | Modrinth + **CurseForge** 双目录，光影 / 资源包 / 模组 / 数据包 / **地图** |
+| 地图 | CurseForge 在线目录（classId 17）＋ zip 直链导入，均落到 `saves/` |
 | 联机 | EasyTier 自定义 ABI 接入页（配置、启停、日志） |
 | 图标 | `Tools/make_icon.py` 按 16×16 像素图案直接写 PNG |
 
@@ -31,17 +31,36 @@
 
 包内路径：`PocketCraft.app/java_runtimes/java-*-openjdk/`。首次启动时 `BundledRuntime.installIfNeeded()` 把 `Documents/PocketCraft/runtimes/<名字>` 建成指向包内的符号链接，不复制 440 MB；建链失败才退回 `copyItem`。
 
-## 下载页
+## 下载页：双目录
 
-Modrinth 接口：`https://api.modrinth.com/v2/search`（facets `[["project_type:<type>"]]`）、`https://api.modrinth.com/v2/project/<id>/version`。
+### Modrinth（免密钥）
 
-- 类型：`shader` / `resourcepack` / `mod` / `datapack`，对应 `shaderpacks/` `resourcepacks/` `mods/` `datapacks/`
-- 选中实例后按该实例的版本号与加载器筛文件
-- 数据包是按世界生效的，装进 `datapacks/` 后还要放进 `saves/<世界>/datapacks`
+`https://api.modrinth.com/v2/search`（facets `[["project_type:<type>"]]`）、`https://api.modrinth.com/v2/project/<id>/version`。
 
-### 地图
+类型：`shader` / `resourcepack` / `mod` / `datapack`。Modrinth 没有地图分类（`project_type:world` 恒为 0），所以这里不出地图项。
 
-Modrinth 没有地图（world）这种 project_type，CurseForge 的目录接口需要 API key 且被 Cloudflare 挡，所以不做假目录：填一个 `https://…/map.zip` 直链，下载后用 `PocketCraft/Core/Worlds.swift` 里自写的 `ZipArchive` 保留目录结构解包，`WorldInstaller` 认根部 `level.dat` 或唯一一层文件夹，最终落到 `instances/<id>/saves/<名字>/`，重名自动 `-2`。
+### CurseForge（要 API Key）
+
+`https://api.curseforge.com/v1`，Minecraft `gameId=432`：
+
+| 项目 | classId |
+| --- | --- |
+| 模组 | 6 |
+| 资源包 | 12 |
+| **地图（世界）** | **17** |
+| 光影 | 6552 |
+| 数据包 | 6945 |
+
+- 搜索：`/v1/mods/search?gameId=432&classId=<id>&sortField=6&sortOrder=desc&pageSize=20&index=<n>`，可选 `searchFilter`、`gameVersion`
+- 文件：`/v1/mods/<modId>/files?pageSize=50&gameVersion=<v>&modLoaderType=<4 Fabric>`
+- 直链：文件 `downloadUrl` 为空（作者关了第三方分发）时再请求 `/v1/mods/<modId>/files/<fileId>/download-url`
+
+API Key 获取：登录 console.curseforge.com → **API Keys** → Create API Key。填在下载页的「CurseForge API Key」卡片里，存在本机 `Documents/PocketCraft/store.json`，**不进仓库、不硬编码**。旧的 `api.curse.tools` 代理已被 Cloudflare 拦（403 HTML 挑战），不可用。
+
+### 地图 / 存档的落地方式
+
+- CurseForge 地图：下载 zip → `ZipArchive` 保留目录结构解包 → `WorldInstaller` 认根部 `level.dat` 或唯一一层文件夹 → `instances/<id>/saves/<名字>/`，重名自动 `-2`
+- zip 直链：同一条链路，不需要 Key，填 `https://…/map.zip` 即可
 
 ## 联机（EasyTier）
 
@@ -65,7 +84,7 @@ xcodebuild -project PocketCraft.xcodeproj -scheme PocketCraft -configuration Rel
   CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
 ```
 
-CI（`.github/workflows/build.yml`）在 push 到 `main` 时自动跑：抽图标 → 取四套运行时 → xcodegen → 归档 → 打包 `Payload/PocketCraft.ipa` → 发 Release（tag `v1.3.<run_number>`）。
+CI（`.github/workflows/build.yml`）在 push 到 `main` 时自动跑：抽图标 → 取四套运行时 → xcodegen → 归档 → 打包 `Payload/PocketCraft.ipa` → 发 Release（tag `v1.4.<run_number>`）。
 
 ## 安装
 

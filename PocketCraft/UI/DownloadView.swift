@@ -4,16 +4,20 @@ import SwiftUI
 
 struct DownloadView: View {
     @EnvironmentObject var store: LauncherStore
-    @StateObject private var browser = ResourceBrowser()
+    @StateObject private var browser = CatalogBrowser()
 
+    @State private var source: CatalogSource = .modrinth
     @State private var kind: ResourceKind = .shader
     @State private var query = ""
     @State private var targetInstanceID: UUID?
-    @State private var selectedProject: ModrinthSearchResponse.Hit?
+    @State private var selectedItem: RemoteItem?
 
-    @State private var worldURL = ""
-    @State private var worldMessage: String?
-    @State private var worldBusy = false
+    @State private var keyDraft = ""
+    @State private var keyMessage: String?
+
+    @State private var linkInput = ""
+    @State private var linkMessage: String?
+    @State private var linkBusy = false
 
     private var targetInstance: GameInstance? {
         if let id = targetInstanceID, let found = store.instances.first(where: { $0.id == id }) {
@@ -28,12 +32,15 @@ struct DownloadView: View {
                 PCTheme.background.ignoresSafeArea()
                 ScrollView {
                     VStack(spacing: 14) {
-                        runtimeCard
+                        sourceCard
+                        if source.needsKey {
+                            keyCard
+                        }
                         targetCard
-                        kindCard
+                        kindChips
                         searchCard
                         resultList
-                        worldCard
+                        directLinkCard
                     }
                     .padding(18)
                 }
@@ -46,41 +53,98 @@ struct DownloadView: View {
                     }
                 }
             }
-            .sheet(item: $selectedProject) { project in
-                ResourceDetailView(project: project, kind: kind, targetInstanceID: targetInstance?.id)
+            .sheet(item: $selectedItem) { item in
+                ResourceDetailView(item: item, kind: kind, targetInstanceID: targetInstance?.id)
                     .environmentObject(store)
             }
-            .onAppear {
-                if browser.hits.isEmpty {
-                    Task { await browser.search(kind: kind, query: query) }
-                }
-            }
+            .onAppear { refresh() }
         }
         .navigationViewStyle(StackNavigationViewStyle())
     }
 
-    private var runtimeCard: some View {
+    // MARK: - 区块
+
+    private var sourceCard: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                Image(systemName: "cpu").foregroundColor(PCTheme.warning)
-                Text("Java 运行时").font(.subheadline.weight(.semibold)).foregroundColor(.white)
-                Spacer()
-                Text(store.runtimes.isEmpty ? "未安装" : "\(store.runtimes.count) 个")
-                    .font(.caption2)
-                    .foregroundColor(store.runtimes.isEmpty ? PCTheme.warning : PCTheme.accent)
+            Picker("来源", selection: $source) {
+                ForEach(CatalogSource.allCases) { item in
+                    Text(item.title).tag(item)
+                }
             }
-            Text("安装包里带了 Java 8 / 17 / 21 / 25 四套运行时，首次启动直接挂到 Documents/PocketCraft/runtimes。图形层还没接，所以认得出运行时也看不到画面。")
-                .font(.caption)
+            .pickerStyle(SegmentedPickerStyle())
+            .onChange(of: source) { _ in
+                if !source.kinds.contains(kind) {
+                    kind = source.kinds[0]
+                }
+                refresh()
+            }
+            Text(source == .modrinth
+                 ? "Modrinth 公开接口，不要密钥。它只有光影 / 资源包 / 模组 / 数据包，没有地图。"
+                 : "CurseForge 接口需要 x-api-key。填一次存在本机 store.json，不进仓库。")
+                .font(.caption2)
                 .foregroundColor(PCTheme.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
+        }
+        .card()
+    }
 
-            ForEach(store.runtimes) { runtime in
-                HStack(spacing: 8) {
-                    Image(systemName: runtime.isUsable ? "checkmark.seal.fill" : "exclamationmark.triangle.fill")
-                        .foregroundColor(runtime.isUsable ? PCTheme.accent : PCTheme.warning)
-                    Text(runtime.name).font(.caption).foregroundColor(.white)
-                    Spacer()
+    private var keyCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: store.curseForgeKey == nil ? "key.slash" : "key.fill")
+                    .foregroundColor(store.curseForgeKey == nil ? PCTheme.warning : PCTheme.accent)
+                Text("CurseForge API Key")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundColor(.white)
+                Spacer()
+                if store.curseForgeKey != nil {
+                    Button("清除") {
+                        store.setCurseForgeKey(nil)
+                        keyMessage = "已清除"
+                        refresh()
+                    }
+                    .font(.caption2)
+                    .foregroundColor(PCTheme.danger)
                 }
+            }
+
+            if store.curseForgeKey == nil {
+                Text("去 console.curseforge.com 登录后进「API Keys」→「Create API Key」拿到一串 key，粘到这里。免费、非商业用途即可。")
+                    .font(.caption2)
+                    .foregroundColor(PCTheme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 8) {
+                    SecureField("粘贴 x-api-key", text: $keyDraft)
+                        .textFieldStyle(PlainTextFieldStyle())
+                        .padding(9)
+                        .background(PCTheme.surfaceRaised)
+                        .foregroundColor(.white)
+                        .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                        .disableAutocorrection(true)
+                        .autocapitalization(.none)
+                    Button(action: saveKey) {
+                        Text("保存")
+                            .font(.caption.weight(.semibold))
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 9)
+                            .background(PCTheme.accent)
+                            .foregroundColor(.black)
+                            .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    }
+                    .disabled(keyDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            } else {
+                Text("已配置（\(store.curseForgeKey?.prefix(6) ?? "")…）。地图、模组、资源包、光影、数据包都可以直接搜。")
+                    .font(.caption2)
+                    .foregroundColor(PCTheme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if let keyMessage = keyMessage {
+                Text(keyMessage)
+                    .font(.caption2)
+                    .foregroundColor(PCTheme.accent)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .card()
@@ -114,38 +178,43 @@ struct DownloadView: View {
         .card()
     }
 
-    private var kindCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Picker("类型", selection: $kind) {
-                ForEach(ResourceKind.allCases) { item in
-                    Text(item.title).tag(item)
+    private var kindChips: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(source.kinds) { item in
+                    Button(action: {
+                        kind = item
+                        refresh()
+                    }) {
+                        HStack(spacing: 6) {
+                            Image(systemName: item.symbol).font(.system(size: 11, weight: .semibold))
+                            Text(item.title).font(.caption.weight(.semibold))
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(kind == item ? PCTheme.accent : PCTheme.surface)
+                        .foregroundColor(kind == item ? .black : PCTheme.textSecondary)
+                        .clipShape(Capsule())
+                    }
+                    .buttonStyle(PlainButtonStyle())
                 }
             }
-            .pickerStyle(SegmentedPickerStyle())
-            .onChange(of: kind) { _ in
-                Task { await browser.search(kind: kind, query: query) }
-            }
-            Text("数据来自 Modrinth 公开接口，按下载量排，点开能按你实例的版本和加载器筛。")
-                .font(.caption2)
-                .foregroundColor(PCTheme.textSecondary)
+            .padding(.vertical, 2)
         }
-        .card()
     }
 
     private var searchCard: some View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass").foregroundColor(PCTheme.textSecondary)
-            TextField("搜索 \(kind.title)", text: $query, onCommit: {
-                Task { await browser.search(kind: kind, query: query) }
-            })
-            .textFieldStyle(PlainTextFieldStyle())
-            .foregroundColor(.white)
-            .disableAutocorrection(true)
-            .autocapitalization(.none)
+            TextField("搜索 \(source.title) 的\(kind.title)", text: $query, onCommit: { refresh() })
+                .textFieldStyle(PlainTextFieldStyle())
+                .foregroundColor(.white)
+                .disableAutocorrection(true)
+                .autocapitalization(.none)
             if !query.isEmpty {
                 Button(action: {
                     query = ""
-                    Task { await browser.search(kind: kind, query: "") }
+                    refresh()
                 }) {
                     Image(systemName: "xmark.circle.fill").foregroundColor(PCTheme.textSecondary)
                 }
@@ -161,7 +230,7 @@ struct DownloadView: View {
             if browser.isLoading {
                 HStack(spacing: 8) {
                     ProgressView().progressViewStyle(CircularProgressViewStyle(tint: PCTheme.accent))
-                    Text("正在从 Modrinth 拉列表").font(.caption).foregroundColor(PCTheme.textSecondary)
+                    Text("正在从 \(source.title) 拉列表").font(.caption).foregroundColor(PCTheme.textSecondary)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .card(padding: 14)
@@ -171,12 +240,13 @@ struct DownloadView: View {
                     .font(.caption)
                     .foregroundColor(PCTheme.warning)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
                     .card(padding: 12)
             }
-            ForEach(browser.hits) { hit in
-                Button(action: { selectedProject = hit }) {
+            ForEach(browser.items) { item in
+                Button(action: { selectedItem = item }) {
                     HStack(alignment: .top, spacing: 12) {
-                        AsyncImage(url: hit.icon_url.flatMap { URL(string: $0) }) { image in
+                        AsyncImage(url: item.iconURL) { image in
                             image.resizable().aspectRatio(contentMode: .fill)
                         } placeholder: {
                             RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -186,12 +256,12 @@ struct DownloadView: View {
                         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
 
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(hit.title).font(.subheadline.weight(.semibold)).foregroundColor(.white)
-                            Text(hit.description)
+                            Text(item.title).font(.subheadline.weight(.semibold)).foregroundColor(.white)
+                            Text(item.summary)
                                 .font(.caption2)
                                 .foregroundColor(PCTheme.textSecondary)
                                 .lineLimit(2)
-                            Text("↓ \(hit.downloadsLabel)")
+                            Text("↓ \(item.downloadsLabel) · \(item.source.title)")
                                 .font(.system(size: 10, weight: .medium))
                                 .foregroundColor(PCTheme.accent)
                         }
@@ -204,23 +274,40 @@ struct DownloadView: View {
                 }
                 .buttonStyle(PlainButtonStyle())
             }
+            if browser.canLoadMore {
+                Button(action: loadMore) {
+                    HStack(spacing: 6) {
+                        if browser.isLoadingMore {
+                            ProgressView().progressViewStyle(CircularProgressViewStyle(tint: PCTheme.textSecondary))
+                        }
+                        Text(browser.isLoadingMore ? "加载中" : "加载更多")
+                            .font(.caption.weight(.semibold))
+                            .foregroundColor(PCTheme.textSecondary)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
+                    .background(PCTheme.surface)
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+                .buttonStyle(PlainButtonStyle())
+            }
         }
     }
 
-    private var worldCard: some View {
+    private var directLinkCard: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                Image(systemName: "map").foregroundColor(PCTheme.accent)
-                Text("地图 / 存档").font(.subheadline.weight(.semibold)).foregroundColor(.white)
+                Image(systemName: "doc.zipper").foregroundColor(PCTheme.accent)
+                Text("直链导入（不需要 Key）").font(.subheadline.weight(.semibold)).foregroundColor(.white)
                 Spacer()
             }
-            Text("Modrinth 没有地图分类（它只收 mod / modpack / 资源包 / 光影 / 数据包），CurseForge 的目录接口需要 API key 且被 Cloudflare 挡在外面。所以这里不摆假目录：填一个 .zip 直链，下完解包进 saves/。")
+            Text("填一个 .zip 直链，下完按目录结构解包进 saves/。适用于地图站、网盘、自己传的存档。")
                 .font(.caption2)
                 .foregroundColor(PCTheme.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
 
             HStack(spacing: 8) {
-                TextField("https://…/map.zip", text: $worldURL)
+                TextField("https://…/map.zip", text: $linkInput)
                     .textFieldStyle(PlainTextFieldStyle())
                     .padding(9)
                     .background(PCTheme.surfaceRaised)
@@ -229,12 +316,12 @@ struct DownloadView: View {
                     .disableAutocorrection(true)
                     .autocapitalization(.none)
 
-                Button(action: installWorld) {
-                    if worldBusy {
+                Button(action: installFromLink) {
+                    if linkBusy {
                         ProgressView().progressViewStyle(CircularProgressViewStyle(tint: .black))
                             .frame(width: 54, height: 32)
                     } else {
-                        Text("安装")
+                        Text("导入")
                             .font(.caption.weight(.semibold))
                             .frame(width: 54, height: 32)
                     }
@@ -242,11 +329,11 @@ struct DownloadView: View {
                 .background(PCTheme.accent)
                 .foregroundColor(.black)
                 .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-                .disabled(worldBusy || targetInstance == nil)
+                .disabled(linkBusy || targetInstance == nil)
             }
 
-            if let worldMessage = worldMessage {
-                Text(worldMessage)
+            if let linkMessage = linkMessage {
+                Text(linkMessage)
                     .font(.caption2)
                     .foregroundColor(PCTheme.accent)
                     .fixedSize(horizontal: false, vertical: true)
@@ -255,23 +342,73 @@ struct DownloadView: View {
         .card()
     }
 
-    private func installWorld() {
-        guard let instance = targetInstance else {
-            worldMessage = "先建一个实例"
-            return
-        }
-        let raw = worldURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let url = URL(string: raw), let scheme = url.scheme, scheme.lowercased().hasPrefix("http") else {
-            worldMessage = "填一个 http(s) 的 zip 直链"
-            return
-        }
-        worldBusy = true
-        worldMessage = nil
+    // MARK: - 动作
 
+    private func refresh() {
+        Task {
+            await browser.search(
+                source: source,
+                kind: kind,
+                query: query,
+                key: store.curseForgeKey,
+                gameVersion: targetInstance?.versionID
+            )
+        }
+    }
+
+    private func loadMore() {
+        Task {
+            await browser.loadMore(
+                source: source,
+                kind: kind,
+                query: query,
+                key: store.curseForgeKey,
+                gameVersion: targetInstance?.versionID
+            )
+        }
+    }
+
+    private func saveKey() {
+        store.setCurseForgeKey(keyDraft)
+        keyDraft = ""
+        keyMessage = "已保存，正在验证…"
+        Task {
+            do {
+                let result = try await RemoteCatalog.search(
+                    source: .curseforge,
+                    kind: kind,
+                    query: query,
+                    page: 0,
+                    key: store.curseForgeKey,
+                    gameVersion: targetInstance?.versionID
+                )
+                await MainActor.run {
+                    self.keyMessage = "Key 可用，已拿到 \(result.count) 条结果"
+                    self.browser.items = result
+                    self.browser.canLoadMore = result.count >= 20
+                    self.browser.message = result.isEmpty ? "没有搜到结果" : nil
+                }
+            } catch {
+                await MainActor.run {
+                    self.keyMessage = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    private func installFromLink() {
+        guard let instance = targetInstance else { return }
+        let raw = linkInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = URL(string: raw), let scheme = url.scheme, scheme.lowercased().hasPrefix("http") else {
+            linkMessage = "填一个 http(s) 的 zip 直链"
+            return
+        }
+        linkBusy = true
+        linkMessage = nil
         Task {
             do {
                 let temporary = FileManager.default.temporaryDirectory
-                    .appendingPathComponent("pc-map-\(UUID().uuidString).zip")
+                    .appendingPathComponent("pc-link-\(UUID().uuidString).zip")
                 try await HTTPClient.shared.download(url, to: temporary)
                 let name = url.deletingPathExtension().lastPathComponent
                 let destination = try WorldInstaller.install(
@@ -282,35 +419,107 @@ struct DownloadView: View {
                 )
                 try? FileManager.default.removeItem(at: temporary)
                 await MainActor.run {
-                    self.worldBusy = false
-                    self.worldMessage = "已装到 saves/\(destination.lastPathComponent)"
+                    self.linkBusy = false
+                    self.linkMessage = "已装到 saves/\(destination.lastPathComponent)"
                 }
-                store.log.append("[地图] \(destination.lastPathComponent) 已安装到 \(instance.name)")
+                store.log.append("[地图] \(destination.lastPathComponent) 已导入 \(instance.name)")
             } catch {
                 await MainActor.run {
-                    self.worldBusy = false
-                    self.worldMessage = error.localizedDescription
+                    self.linkBusy = false
+                    self.linkMessage = error.localizedDescription
                 }
             }
         }
     }
 }
 
-// MARK: - 资源详情
+// MARK: - 浏览器状态
+
+final class CatalogBrowser: ObservableObject {
+    @Published var items: [RemoteItem] = []
+    @Published var isLoading = false
+    @Published var isLoadingMore = false
+    @Published var message: String?
+    @Published var canLoadMore = false
+
+    private var page = 0
+
+    func search(source: CatalogSource, kind: ResourceKind, query: String, key: String?, gameVersion: String?) async {
+        await MainActor.run {
+            self.page = 0
+            self.isLoading = true
+            self.message = nil
+            self.canLoadMore = false
+        }
+        do {
+            let result = try await RemoteCatalog.search(
+                source: source,
+                kind: kind,
+                query: query,
+                page: 0,
+                key: key,
+                gameVersion: gameVersion
+            )
+            await MainActor.run {
+                self.items = result
+                self.isLoading = false
+                self.canLoadMore = result.count >= 20
+                self.message = result.isEmpty ? "没有搜到结果" : nil
+            }
+        } catch {
+            await MainActor.run {
+                self.items = []
+                self.isLoading = false
+                self.canLoadMore = false
+                self.message = error.localizedDescription
+            }
+        }
+    }
+
+    func loadMore(source: CatalogSource, kind: ResourceKind, query: String, key: String?, gameVersion: String?) async {
+        guard canLoadMore, !isLoadingMore else { return }
+        await MainActor.run { self.isLoadingMore = true }
+        let next = page + 1
+        do {
+            let result = try await RemoteCatalog.search(
+                source: source,
+                kind: kind,
+                query: query,
+                page: next,
+                key: key,
+                gameVersion: gameVersion
+            )
+            await MainActor.run {
+                self.page = next
+                self.items.append(contentsOf: result)
+                self.isLoadingMore = false
+                self.canLoadMore = result.count >= 20
+            }
+        } catch {
+            await MainActor.run {
+                self.isLoadingMore = false
+                self.canLoadMore = false
+                self.message = error.localizedDescription
+            }
+        }
+    }
+}
+
+// MARK: - 详情
 
 struct ResourceDetailView: View {
-    let project: ModrinthSearchResponse.Hit
+    let item: RemoteItem
     let kind: ResourceKind
     let targetInstanceID: UUID?
 
     @EnvironmentObject var store: LauncherStore
     @Environment(\.presentationMode) private var presentationMode
 
-    @State private var versions: [ModrinthVersion] = []
+    @State private var versions: [RemoteVersion] = []
     @State private var isLoading = true
-    @State private var installingID: String?
+    @State private var workingID: String?
     @State private var message: String?
-    @State private var installedNames: Set<String> = []
+    @State private var installed: Set<String> = []
 
     private var instance: GameInstance? {
         if let id = targetInstanceID, let found = store.instances.first(where: { $0.id == id }) {
@@ -331,6 +540,7 @@ struct ResourceDetailView: View {
                                 .font(.caption)
                                 .foregroundColor(PCTheme.accent)
                                 .frame(maxWidth: .infinity, alignment: .leading)
+                                .fixedSize(horizontal: false, vertical: true)
                                 .card(padding: 12)
                         }
                         versionList
@@ -338,31 +548,29 @@ struct ResourceDetailView: View {
                     .padding(18)
                 }
             }
-            .navigationTitle(project.title)
+            .navigationTitle(item.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("关闭") { presentationMode.wrappedValue.dismiss() }
                 }
             }
-            .onAppear {
-                Task { await load() }
-            }
+            .onAppear { Task { await load() } }
         }
         .navigationViewStyle(StackNavigationViewStyle())
     }
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(project.description)
+            Text(item.summary)
                 .font(.caption)
                 .foregroundColor(PCTheme.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
-            Text("↓ \(project.downloadsLabel) · \(kind.title)")
+            Text("↓ \(item.downloadsLabel) · \(item.source.title) · \(kind.title)")
                 .font(.caption2)
                 .foregroundColor(PCTheme.accent)
             if let instance = instance {
-                Text("按 \(instance.versionID)\(instance.loader == .vanilla ? "" : " + \(instance.loader.title)") 筛选")
+                Text("按 \(instance.versionLabel) 筛选")
                     .font(.caption2)
                     .foregroundColor(PCTheme.textSecondary)
             } else {
@@ -370,8 +578,13 @@ struct ResourceDetailView: View {
                     .font(.caption2)
                     .foregroundColor(PCTheme.warning)
             }
+            if kind == .world {
+                Text("地图会解包到 saves/<名字>/，重名自动加 -2。")
+                    .font(.caption2)
+                    .foregroundColor(PCTheme.textSecondary)
+            }
             if kind == .datapack {
-                Text("数据包是按世界生效的，装进 datapacks/ 之后还要放进 saves/<世界>/datapacks 才会加载。")
+                Text("数据包按世界生效：装进 datapacks/ 后还要放进 saves/<世界>/datapacks。")
                     .font(.caption2)
                     .foregroundColor(PCTheme.warning)
                     .fixedSize(horizontal: false, vertical: true)
@@ -385,7 +598,7 @@ struct ResourceDetailView: View {
             if isLoading {
                 HStack(spacing: 8) {
                     ProgressView().progressViewStyle(CircularProgressViewStyle(tint: PCTheme.accent))
-                    Text("读取可用版本").font(.caption).foregroundColor(PCTheme.textSecondary)
+                    Text("读取可用文件").font(.caption).foregroundColor(PCTheme.textSecondary)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .card(padding: 14)
@@ -394,6 +607,7 @@ struct ResourceDetailView: View {
                     .font(.caption)
                     .foregroundColor(PCTheme.warning)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
                     .card(padding: 12)
             }
             ForEach(versions) { version in
@@ -402,26 +616,26 @@ struct ResourceDetailView: View {
         }
     }
 
-    private func versionRow(_ version: ModrinthVersion) -> some View {
+    private func versionRow(_ version: RemoteVersion) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text(version.name).font(.caption.weight(.semibold)).foregroundColor(.white)
+                Text(version.title).font(.caption.weight(.semibold)).foregroundColor(.white)
                 Spacer()
                 Text(version.sizeLabel).font(.system(size: 10)).foregroundColor(PCTheme.textSecondary)
             }
-            Text("\(version.version_number) · \(version.game_versions.prefix(3).joined(separator: ", "))")
+            Text(version.subtitle)
                 .font(.system(size: 10))
                 .foregroundColor(PCTheme.textSecondary)
                 .lineLimit(1)
 
             Button(action: { install(version) }) {
                 HStack(spacing: 6) {
-                    if installingID == version.id {
+                    if workingID == version.id {
                         ProgressView().progressViewStyle(CircularProgressViewStyle(tint: .black))
                     } else {
-                        Image(systemName: installedNames.contains(version.id) ? "checkmark.circle.fill" : "arrow.down.circle.fill")
+                        Image(systemName: installed.contains(version.fileName) ? "checkmark.circle.fill" : "arrow.down.circle.fill")
                     }
-                    Text(installingID == version.id ? "下载中" : (installedNames.contains(version.id) ? "已安装" : "安装"))
+                    Text(workingID == version.id ? "下载中" : (installed.contains(version.fileName) ? "已安装" : "安装"))
                         .font(.caption.weight(.semibold))
                 }
                 .frame(maxWidth: .infinity)
@@ -430,7 +644,7 @@ struct ResourceDetailView: View {
                 .foregroundColor(.black)
                 .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
             }
-            .disabled(installingID != nil || instance == nil)
+            .disabled(workingID != nil || instance == nil)
         }
         .card(padding: 12)
     }
@@ -438,23 +652,26 @@ struct ResourceDetailView: View {
     private func load() async {
         let instance = self.instance
         do {
-            let list = try await ModrinthAPI.versions(
-                projectID: project.project_id,
+            let list = try await RemoteCatalog.versions(
+                item: item,
+                kind: kind,
                 gameVersion: instance?.versionID,
-                loader: kind == .mod ? instance?.loader.rawValue : nil
+                loader: instance?.loader ?? .vanilla,
+                key: store.curseForgeKey
             )
+            var present: Set<String> = []
+            if let instance = instance {
+                for version in list where RemoteCatalog.isInstalled(fileName: version.fileName, kind: kind, instance: instance, paths: store.paths) {
+                    present.insert(version.fileName)
+                }
+            }
+            let snapshot = present
             await MainActor.run {
                 self.versions = list
+                self.installed = snapshot
                 self.isLoading = false
-                if let instance = instance {
-                    var installed: Set<String> = []
-                    for version in list {
-                        guard let file = version.primaryFile else { continue }
-                        if ResourceInstaller.isInstalled(file: file, kind: kind, instance: instance, paths: store.paths) {
-                            installed.insert(version.id)
-                        }
-                    }
-                    self.installedNames = installed
+                if list.isEmpty {
+                    self.message = nil
                 }
             }
         } catch {
@@ -465,27 +682,31 @@ struct ResourceDetailView: View {
         }
     }
 
-    private func install(_ version: ModrinthVersion) {
-        guard let instance = instance, let file = version.primaryFile else { return }
-        installingID = version.id
+    private func install(_ version: RemoteVersion) {
+        guard let instance = instance else { return }
+        workingID = version.id
         message = nil
         Task {
             do {
-                let target = try await ResourceInstaller.install(
-                    file: file,
+                let target = try await RemoteCatalog.install(
+                    item: item,
+                    version: version,
                     kind: kind,
                     instance: instance,
-                    paths: store.paths
+                    paths: store.paths,
+                    key: store.curseForgeKey
                 )
                 await MainActor.run {
-                    self.installingID = nil
-                    self.installedNames.insert(version.id)
-                    self.message = "已放到 \(kind.directory)/\(target.lastPathComponent)"
+                    self.workingID = nil
+                    self.installed.insert(version.fileName)
+                    self.message = kind == .world
+                        ? "已装到 saves/\(target.lastPathComponent)"
+                        : "已放到 \(kind.directory)/\(target.lastPathComponent)"
                 }
-                store.log.append("[资源] \(file.filename) 已安装到 \(instance.name)")
+                store.log.append("[资源] \(version.fileName) 已安装到 \(instance.name)")
             } catch {
                 await MainActor.run {
-                    self.installingID = nil
+                    self.workingID = nil
                     self.message = error.localizedDescription
                 }
             }
