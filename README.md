@@ -1,67 +1,72 @@
 # PocketCraft
 
-一个**从零写**的 iOS Minecraft 启动器：SwiftUI 界面 + 自己实现的版本解析 / 依赖下载 / classpath 与启动参数拼装，GitHub Actions 的 macOS runner 直接把未签名 IPA 扔到 Releases。
+从零手写的 iOS Minecraft 启动器，纯 SwiftUI 界面，不基于任何现成启动器代码，也不靠改别人的 project.yml 套壳。
 
-不基于任何现有启动器，也没有复用别人的 `project.yml` / workflow。iOS 15+ / arm64。
+未签名 IPA 由 GitHub Actions 的 `macos-15-intel` runner 构出，推送到 Releases。
 
-## 这一版（1.1）做了什么
+## 现状
 
-- **内置 Java 17 运行时**：构建时从 PojavLauncher iOS 2.2 的 `java_runtimes/java-17-openjdk` 取一份，整个目录打进 App（ipa 从 413 KB 涨到 36 MB）。首次启动自动释放到 `Documents/PocketCraft/runtimes/`，不需要再手动拷 libjvm。
-- **下载页**：接 Modrinth 公开接口，按光影 / 资源包 / 模组浏览，按目标实例的版本与加载器筛，下载后直落 `instances/<id>/shaderpacks|resourcepacks|mods`，已装的标“已安装”。
-- **联机页（EasyTier）**：网络名 / 密码 / 对端节点 / 虚拟 IP 可改，启停与日志都在。核心通过 `dlopen` 加载，ABI 见下。
-- **图标**：`Tools/make_icon.swift` 用 CoreGraphics 把 16x16 像素方块画成 1024 PNG，构建时渲染，没用生图模型。
-- 版本库、安装、实例管理、控制台日志保持原样。
+| 模块 | 实现 |
+| --- | --- |
+| 界面 | SwiftUI，五个页签：实例 / 下载 / 联机 / 账号 / 设置 |
+| 实例 | 版本 JSON 拉取、libraries / assets 下载、加载器选择、日志面板 |
+| Java 运行时 | 包内自带 **8 / 17 / 21 / 25** 四套，首次启动以符号链接挂到 Documents |
+| 下载页 | 光影 / 资源包 / 模组 / 数据包，走 Modrinth 公开接口 |
+| 地图 | 填 zip 直链导入到 `saves/`，保留目录结构解包 |
+| 联机 | EasyTier 自定义 ABI 接入页（配置、启停、日志） |
+| 图标 | `Tools/make_icon.py` 按 16×16 像素图案直接写 PNG |
 
-## 还差什么（不装样子）
+图形层（表面上渲染）尚未接入：能识别运行时、能拉资源，但看不到游戏画面。这一点不粉饰。
 
-### 图形层没接
+## Java 运行时
 
-libjvm 有了，点启动会真的 `dlopen` 运行时、真的去 `JNI_CreateJavaVM`，日志里能看到结果。但**看不到游戏画面**：Minecraft 要的 LWJGL/GLFW + EGL/Metal 表面绑定这层没有，主类也还没跑。
+| 名字 | libjvm.dylib | lib/modules |
+| --- | --- | --- |
+| `java-8-openjdk` | 11.5 MB | —（`lib/rt.jar`）|
+| `java-17-openjdk` | 16.8 MB | 81.9 MB |
+| `java-21-openjdk` | 18.1 MB | 98.3 MB |
+| `java-25-openjdk` | 19.2 MB | 96.6 MB |
 
-### EasyTier 需要一个 iOS 核心 dylib
+四套均来自 PojavLauncher 系（Amethyst 分支）的 iOS 构建产物，构建时从 `thenullastris/Zenith-Launcher` v1.0.3 的 IPA 里拷 `Payload/AngelAuraAmethyst.app/java_runtimes/*`，每套都断言 `lib/server/libjvm.dylib` 存在才算过。
 
-easytier 官方不出 iOS 二进制。PocketCraft 不猜第三方符号名，只认这套 C ABI：
+包内路径：`PocketCraft.app/java_runtimes/java-*-openjdk/`。首次启动时 `BundledRuntime.installIfNeeded()` 把 `Documents/PocketCraft/runtimes/<名字>` 建成指向包内的符号链接，不复制 440 MB；建链失败才退回 `copyItem`。
+
+## 下载页
+
+Modrinth 接口：`https://api.modrinth.com/v2/search`（facets `[["project_type:<type>"]]`）、`https://api.modrinth.com/v2/project/<id>/version`。
+
+- 类型：`shader` / `resourcepack` / `mod` / `datapack`，对应 `shaderpacks/` `resourcepacks/` `mods/` `datapacks/`
+- 选中实例后按该实例的版本号与加载器筛文件
+- 数据包是按世界生效的，装进 `datapacks/` 后还要放进 `saves/<世界>/datapacks`
+
+### 地图
+
+Modrinth 没有地图（world）这种 project_type，CurseForge 的目录接口需要 API key 且被 Cloudflare 挡，所以不做假目录：填一个 `https://…/map.zip` 直链，下载后用 `PocketCraft/Core/Worlds.swift` 里自写的 `ZipArchive` 保留目录结构解包，`WorldInstaller` 认根部 `level.dat` 或唯一一层文件夹，最终落到 `instances/<id>/saves/<名字>/`，重名自动 `-2`。
+
+## 联机（EasyTier）
+
+官方没有 iOS 二进制，所以定了一套最小 C ABI，把 `libeasytier.dylib` 放进 `Documents/PocketCraft/runtimes/easytier/`：
 
 ```c
-int32_t pocketcraft_tunnel_start(const char *json_config);
-void    pocketcraft_tunnel_stop(void);
+int  pocketcraft_tunnel_start(const char *config_json);
+void pocketcraft_tunnel_stop(void);
 const char *pocketcraft_tunnel_version(void);
 ```
 
-`json_config`：
-
-```json
-{"network_name":"pocketcraft","network_secret":"","peer":"","ipv4":"10.144.0.1","exit_node":false}
-```
-
-把 easytier-core 用这层包一下、交叉编译到 aarch64-apple-ios，产物放 `Documents/PocketCraft/runtimes/easytier/libeasytier.dylib`，联机页就能启。两台设备同网络名同密码，进游戏连 `<虚拟IP>:25565`。
-
-## 目录
-
-```
-Documents/PocketCraft/
-├── store.json / tunnel.json
-├── versions/<id>/           版本 JSON 与 client jar
-├── libraries/  assets/      依赖库、natives、资源
-├── instances/<uuid>/mods|resourcepacks|shaderpacks/
-├── runtimes/java-17-openjdk/lib/server/libjvm.dylib   （首启从包内释放）
-└── runtimes/easytier/libeasytier.dylib                （需自备）
-```
+UI 在「联机」页：网络名、节点、虚拟 IP、启停、日志、ABI 说明。
 
 ## 构建
 
-`.github/workflows/build.yml`（`runs-on: macos-15-intel`）：
+```bash
+python3 Tools/make_icon.py PocketCraft/Assets.xcassets/AppIcon.appiconset/icon-1024.png
+xcodegen generate
+xcodebuild -project PocketCraft.xcodeproj -scheme PocketCraft -configuration Release \
+  -sdk iphoneos -destination 'generic/platform=iOS' archive \
+  CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
+```
 
-1. 下载 PojavLauncher iOS 2.2 的 IPA，只抽 `java-17-openjdk` 到 `PocketCraftRuntime/java_runtimes/`
-2. `swift Tools/make_icon.swift` 渲染 1024 图标
-3. `brew install xcodegen` → `xcodegen generate`
-4. `xcodebuild -sdk iphoneos ARCHS=arm64 CODE_SIGNING_ALLOWED=NO`
-5. 打 `Payload/` 成 IPA → `v1.1.<run_number>`；失败时把 `build.log` 推到 `ci-logs` 分支
+CI（`.github/workflows/build.yml`）在 push 到 `main` 时自动跑：抽图标 → 取四套运行时 → xcodegen → 归档 → 打包 `Payload/PocketCraft.ipa` → 发 Release（tag `v1.3.<run_number>`）。
 
-产物未签名，用 SideStore / AltStore / Sideloadly 自签后安装。
+## 安装
 
-## Roadmap
-
-- 图形层：Metal 表面绑定 + GL 桥，把主类跑起来
-- 微软正版登录
-- 下载页支持整合包整包安装
+未签名 IPA，iOS 15+，arm64。用你惯用的自签工具（SideStore / AltStore / TrollStore）装，装前先确认证书与 Bundle ID `com.pocketcraft.launcher` 对得上。

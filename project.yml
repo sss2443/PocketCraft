@@ -14,8 +14,8 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.pocketcraft.launcher
         PRODUCT_NAME: PocketCraft
         INFOPLIST_KEY_CFBundleDisplayName: PocketCraft
-        MARKETING_VERSION: 1.2.0
-        CURRENT_PROJECT_VERSION: 3
+        MARKETING_VERSION: 1.3.0
+        CURRENT_PROJECT_VERSION: 4
         SWIFT_VERSION: 5.0
         TARGETED_DEVICE_FAMILY: "1,2"
         IPHONEOS_DEPLOYMENT_TARGET: "15.0"
