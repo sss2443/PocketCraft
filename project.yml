@@ -20,7 +20,7 @@ targets:
     platform: iOS
     sources:
       - path: PocketCraft
-      - path: PocketCraftRuntime
+      - path: PocketCraftRuntime/java_runtimes
         type: folder
         buildPhase: resources
     settings:

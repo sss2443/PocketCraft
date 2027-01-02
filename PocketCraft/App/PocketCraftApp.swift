@@ -40,16 +40,17 @@ struct PocketCraftApp: App {
     }
 }
 
-/// App 里内置了 java-17 运行时（构建时从 PojavLauncher iOS 的 java_runtimes 取），
-/// 首次启动释放到 Documents/PocketCraft/runtimes/，之后 RuntimeCatalog 就能扫到它。
+/// 包内自带 java-17 运行时（构建时从 PojavLauncher iOS 的 java_runtimes 取）。
+/// 首次启动释放到 Documents/PocketCraft/runtimes/，RuntimeCatalog 就能扫到它。
 enum BundledRuntime {
     static func installIfNeeded() {
         let manager = FileManager.default
         guard let documents = manager.urls(for: .documentDirectory, in: .userDomainMask).first,
               let resources = Bundle.main.resourceURL else { return }
 
-        let source = resources.appendingPathComponent("java_runtimes", isDirectory: true)
-        guard manager.fileExists(atPath: source.path) else { return }
+        let candidates = ["java_runtimes", "PocketCraftRuntime/java_runtimes"]
+            .map { resources.appendingPathComponent($0, isDirectory: true) }
+        guard let source = candidates.first(where: { manager.fileExists(atPath: $0.path) }) else { return }
 
         let runtimeRoot = documents
             .appendingPathComponent("PocketCraft", isDirectory: true)
