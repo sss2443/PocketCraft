@@ -19,6 +19,26 @@ jobs:
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
 
+      - name: Fetch bundled Java runtime
+        run: |
+          set -euo pipefail
+          mkdir -p PocketCraftRuntime/java_runtimes
+          if [ ! -f /tmp/pojav.ipa ]; then
+            curl -L --retry 3 -o /tmp/pojav.ipa \
+              https://github.com/PojavLauncherTeam/PojavLauncher_iOS/releases/download/v2.2/net.kdt.pojavlauncher-2.2-ios.ipa
+          fi
+          rm -rf /tmp/pj && mkdir -p /tmp/pj
+          unzip -q /tmp/pojav.ipa 'Payload/PojavLauncher.app/java_runtimes/java-17-openjdk/*' -d /tmp/pj
+          cp -R /tmp/pj/Payload/PojavLauncher.app/java_runtimes/java-17-openjdk PocketCraftRuntime/java_runtimes/
+          test -f PocketCraftRuntime/java_runtimes/java-17-openjdk/lib/server/libjvm.dylib
+          du -sh PocketCraftRuntime
+
+      - name: Render app icon
+        run: |
+          mkdir -p PocketCraft/Assets.xcassets/AppIcon.appiconset
+          swift Tools/make_icon.swift PocketCraft/Assets.xcassets/AppIcon.appiconset/icon-1024.png
+          sips -g pixelWidth -g pixelHeight PocketCraft/Assets.xcassets/AppIcon.appiconset/icon-1024.png
+
       - name: Install XcodeGen
         run: HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
 
@@ -63,11 +83,14 @@ jobs:
         if: success()
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.${{ github.run_number }}
-          name: PocketCraft v1.0.${{ github.run_number }}
+          tag_name: v1.1.${{ github.run_number }}
+          name: PocketCraft v1.1.${{ github.run_number }}
           body: |
             未签名 IPA，用 SideStore / AltStore / Sideloadly 自签后安装。
             系统要求：iOS 15+，ARM64 设备。
+
+            这一版内置 Java 17 运行时（取自 PojavLauncher iOS 2.2 的 java-17-openjdk），
+            首次启动会释放到 Documents/PocketCraft/runtimes/。
           files: PocketCraft.ipa
 
       - name: Save failure log
