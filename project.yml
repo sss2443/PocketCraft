@@ -1,23 +1,9 @@
 name: PocketCraft
-
-options:
-  bundleIdPrefix: com.pocketcraft
-  deploymentTarget:
-    iOS: "15.0"
-  createIntermediateGroups: true
-
-settings:
-  base:
-    SWIFT_VERSION: "5.0"
-    IPHONEOS_DEPLOYMENT_TARGET: "15.0"
-    MARKETING_VERSION: "1.1.0"
-    CURRENT_PROJECT_VERSION: "2"
-    ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-
 targets:
   PocketCraft:
     type: application
     platform: iOS
+    deploymentTarget: "15.0"
     sources:
       - path: PocketCraft
       - path: PocketCraftRuntime/java_runtimes
@@ -27,30 +13,34 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.pocketcraft.launcher
         PRODUCT_NAME: PocketCraft
+        INFOPLIST_KEY_CFBundleDisplayName: PocketCraft
+        MARKETING_VERSION: 1.2.0
+        CURRENT_PROJECT_VERSION: 3
+        SWIFT_VERSION: 5.0
         TARGETED_DEVICE_FAMILY: "1,2"
-        DEVELOPMENT_TEAM: ""
-        CODE_SIGN_STYLE: Automatic
-        GENERATE_INFOPLIST_FILE: NO
-        SWIFT_STRICT_CONCURRENCY: minimal
+        IPHONEOS_DEPLOYMENT_TARGET: "15.0"
+        ARCHS: arm64
+        ONLY_ACTIVE_ARCH: NO
+        ENABLE_BITCODE: NO
+        SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
+        CODE_SIGNING_REQUIRED: NO
+        CODE_SIGNING_ALLOWED: NO
+        CODE_SIGN_IDENTITY: ""
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: UIInterfaceOrientationPortrait
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents: YES
+        INFOPLIST_KEY_NSAppTransportSecurity_NSAllowsArbitraryLoads: YES
     info:
       path: PocketCraft/Info.plist
       properties:
         CFBundleDisplayName: PocketCraft
-        CFBundleShortVersionString: "$(MARKETING_VERSION)"
-        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         UILaunchScreen: {}
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+        NSLocalNetworkUsageDescription: 联机需要接入本地网络
         UIApplicationSupportsIndirectInputEvents: true
-        UIFileSharingEnabled: true
-        LSSupportsOpeningDocumentsInPlace: true
-        ITSAppUsesNonExemptEncryption: false
-        UIRequiredDeviceCapabilities:
-          - arm64
-        UISupportedInterfaceOrientations:
-          - UIInterfaceOrientationPortrait
-          - UIInterfaceOrientationLandscapeLeft
-          - UIInterfaceOrientationLandscapeRight
-        UISupportedInterfaceOrientations~ipad:
-          - UIInterfaceOrientationPortrait
-          - UIInterfaceOrientationPortraitUpsideDown
-          - UIInterfaceOrientationLandscapeLeft
-          - UIInterfaceOrientationLandscapeRight
+        UIBackgroundModes:
+          - audio

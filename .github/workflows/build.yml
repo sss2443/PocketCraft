@@ -1,105 +1,130 @@
-name: Build unsigned IPA
+name: Build IPA
 
 on:
   push:
-    branches: [main]
+    branches: [ main ]
   workflow_dispatch:
-
-permissions:
-  contents: write
 
 jobs:
   build:
+    name: Build unsigned iOS IPA
     runs-on: macos-15-intel
-    steps:
-      - uses: actions/checkout@v4
+    timeout-minutes: 120
+    permissions:
+      contents: write
 
-      - name: Toolchain
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Show toolchain
         run: |
           xcodebuild -version
-          xcrun --sdk iphoneos --show-sdk-version
+          sw_vers
 
-      - name: Fetch bundled Java runtime
+      - name: Fetch Java runtimes (8 / 17 / 21 / 25)
         run: |
           set -euo pipefail
           mkdir -p PocketCraftRuntime/java_runtimes
-          if [ ! -f /tmp/pojav.ipa ]; then
-            curl -L --retry 3 -o /tmp/pojav.ipa \
-              https://github.com/PojavLauncherTeam/PojavLauncher_iOS/releases/download/v2.2/net.kdt.pojavlauncher-2.2-ios.ipa
-          fi
-          rm -rf /tmp/pj && mkdir -p /tmp/pj
-          unzip -q /tmp/pojav.ipa 'Payload/PojavLauncher.app/java_runtimes/java-17-openjdk/*' -d /tmp/pj
-          cp -R /tmp/pj/Payload/PojavLauncher.app/java_runtimes/java-17-openjdk PocketCraftRuntime/java_runtimes/
-          test -f PocketCraftRuntime/java_runtimes/java-17-openjdk/lib/server/libjvm.dylib
-          du -sh PocketCraftRuntime
-
-      - name: Render app icon
-        run: |
-          mkdir -p PocketCraft/Assets.xcassets/AppIcon.appiconset
-          swift Tools/make_icon.swift PocketCraft/Assets.xcassets/AppIcon.appiconset/icon-1024.png
-          sips -g pixelWidth -g pixelHeight PocketCraft/Assets.xcassets/AppIcon.appiconset/icon-1024.png
+          ZIP="$RUNNER_TEMP/runtimes.zip"
+          # Pojav 系（Amethyst 分支）的构建产物，包里就是 java_runtimes 四套
+          curl -L --retry 3 --retry-delay 5 -o "$ZIP" \
+            https://github.com/thenullastris/Zenith-Launcher/releases/download/v1.0.3/com.thenullastris.zenithlauncher-1.0-ios.ipa
+          ls -lh "$ZIP"
+          rm -rf "$RUNNER_TEMP/zt"
+          mkdir -p "$RUNNER_TEMP/zt"
+          unzip -q "$ZIP" -d "$RUNNER_TEMP/zt"
+          SRC="$RUNNER_TEMP/zt/Payload/AngelAuraAmethyst.app/java_runtimes"
+          test -d "$SRC"
+          ls -1 "$SRC"
+          cp -R "$SRC"/. PocketCraftRuntime/java_runtimes/
+          for V in 8 17 21 25; do
+            test -f "PocketCraftRuntime/java_runtimes/java-$V-openjdk/lib/server/libjvm.dylib"
+            du -sh "PocketCraftRuntime/java_runtimes/java-$V-openjdk"
+          done
+          du -sh PocketCraftRuntime/java_runtimes
 
       - name: Install XcodeGen
-        run: HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
+        run: |
+          brew install xcodegen || brew upgrade xcodegen
+          xcodegen --version
 
-      - name: Generate Xcode project
+      - name: Generate project
         run: xcodegen generate
 
-      - name: Build app
+      - name: Build Archive
         run: |
           set -o pipefail
           xcodebuild \
             -project PocketCraft.xcodeproj \
-            -target PocketCraft \
+            -scheme PocketCraft \
             -configuration Release \
             -sdk iphoneos \
-            ARCHS=arm64 \
-            ONLY_ACTIVE_ARCH=NO \
-            CONFIGURATION_BUILD_DIR="$PWD/build/Release" \
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/PocketCraft.xcarchive" \
             CODE_SIGN_IDENTITY="" \
-            build 2>&1 | tee build.log
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            ONLY_ACTIVE_ARCH=NO \
+            archive | xcpretty || xcodebuild \
+            -project PocketCraft.xcodeproj \
+            -scheme PocketCraft \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/PocketCraft.xcarchive" \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            ONLY_ACTIVE_ARCH=NO \
+            archive
 
-      - name: Package unsigned IPA
-        if: success()
+      - name: Package IPA
         run: |
-          APP="build/Release/PocketCraft.app"
+          set -euo pipefail
+          APP="$RUNNER_TEMP/PocketCraft.xcarchive/Products/Applications/PocketCraft.app"
           test -d "$APP"
-          rm -rf Payload PocketCraft.ipa
-          mkdir -p Payload
-          cp -R "$APP" Payload/
-          zip -qry PocketCraft.ipa Payload
-          ls -lh PocketCraft.ipa
+          mkdir -p "$RUNNER_TEMP/ipa/Payload"
+          cp -R "$APP" "$RUNNER_TEMP/ipa/Payload/"
+          cd "$RUNNER_TEMP/ipa"
+          zip -qry "$RUNNER_TEMP/PocketCraft.ipa" Payload
+          ls -lh "$RUNNER_TEMP/PocketCraft.ipa"
+          unzip -l "$RUNNER_TEMP/PocketCraft.ipa" | grep -c libjvm.dylib
 
-      - name: Upload IPA artifact
-        if: success()
+      - name: Read version
+        id: ver
+        run: |
+          cd "$RUNNER_TEMP/ipa/Payload/PocketCraft.app"
+          V=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" Info.plist)
+          B=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" Info.plist)
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          echo "build=$B" >> "$GITHUB_OUTPUT"
+          echo "tag=v1.2.${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: PocketCraft-ipa
-          path: PocketCraft.ipa
+          path: ${{ runner.temp }}/PocketCraft.ipa
+          if-no-files-found: error
 
       - name: Publish release
-        if: success()
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.1.${{ github.run_number }}
-          name: PocketCraft v1.1.${{ github.run_number }}
+          tag_name: ${{ steps.ver.outputs.tag }}
+          name: PocketCraft ${{ steps.ver.outputs.version }}-${{ steps.ver.outputs.build }} (${{ steps.ver.outputs.tag }})
           body: |
-            未签名 IPA，用 SideStore / AltStore / Sideloadly 自签后安装。
-            系统要求：iOS 15+，ARM64 设备。
+            PocketCraft 未签名 IPA（arm64，iOS 15.0+）
 
-            这一版内置 Java 17 运行时（取自 PojavLauncher iOS 2.2 的 java-17-openjdk），
-            首次启动会释放到 Documents/PocketCraft/runtimes/。
-          files: PocketCraft.ipa
+            - 内置 Java 运行时：**8 / 17 / 21 / 25 四套**（来自 Pojav 系构建产物，每套都有 lib/server/libjvm.dylib）
+            - 首次启动把 Documents/PocketCraft/runtimes 以**符号链接**指向包内，不重复占空间
+            - 下载页：光影 / 资源包 / 模组 / 数据包（Modrinth 接口）
+            - 地图：填 zip 直链导入到 saves/（Modrinth 无地图分类，不做假目录）
+            - 联机：EasyTier 自定义 ABI 接入页
 
-      - name: Save failure log
-        if: failure()
-        run: |
-          git config user.name "pocketcraft-ci"
-          git config user.email "ci@users.noreply.github.com"
-          git checkout -B ci-logs
-          if [ -f build.log ]; then cp build.log ci-build.log; else echo "no build.log" > ci-build.log; fi
-          git add -f ci-build.log
-          git commit -m "ci: failure log #${{ github.run_number }}" || true
-          git push -f origin ci-logs
+            图形层尚未接入，能识别运行时但看不到游戏画面。
+          files: ${{ runner.temp }}/PocketCraft.ipa
+          draft: false
+          prerelease: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
