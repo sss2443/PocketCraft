@@ -40,8 +40,8 @@ struct PocketCraftApp: App {
     }
 }
 
-/// 包内自带 java-17 运行时（构建时从 PojavLauncher iOS 的 java_runtimes 取）。
-/// 首次启动释放到 Documents/PocketCraft/runtimes/，RuntimeCatalog 就能扫到它。
+/// 包内自带 Java 8 / 17 / 21 / 25 四套运行时（构建时从 PojavLauncher 系的分支取 java_runtimes）。
+/// 用符号链接把 Documents/PocketCraft/runtimes 指到包内，避免再复制 400+ MB；链接建不起来时退回复制。
 enum BundledRuntime {
     static func installIfNeeded() {
         let manager = FileManager.default
@@ -65,8 +65,19 @@ enum BundledRuntime {
 
         for entry in entries {
             let destination = runtimeRoot.appendingPathComponent(entry.lastPathComponent, isDirectory: true)
-            if manager.fileExists(atPath: destination.path) { continue }
-            try? manager.copyItem(at: entry, to: destination)
+
+            if let target = try? manager.destinationOfSymbolicLink(atPath: destination.path) {
+                if target == entry.path { continue }
+                try? manager.removeItem(at: destination)
+            } else if manager.fileExists(atPath: destination.path) {
+                continue
+            }
+
+            do {
+                try manager.createSymbolicLink(at: destination, withDestinationURL: entry)
+            } catch {
+                try? manager.copyItem(at: entry, to: destination)
+            }
         }
     }
 }
