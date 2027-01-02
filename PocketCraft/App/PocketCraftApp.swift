@@ -7,6 +7,7 @@ struct PocketCraftApp: App {
 
     init() {
         PocketCraftApp.configureAppearance()
+        BundledRuntime.installIfNeeded()
     }
 
     var body: some Scene {
@@ -36,6 +37,36 @@ struct PocketCraftApp: App {
         UINavigationBar.appearance().standardAppearance = nav
         UINavigationBar.appearance().compactAppearance = nav
         UINavigationBar.appearance().scrollEdgeAppearance = nav
+    }
+}
+
+/// App 里内置了 java-17 运行时（构建时从 PojavLauncher iOS 的 java_runtimes 取），
+/// 首次启动释放到 Documents/PocketCraft/runtimes/，之后 RuntimeCatalog 就能扫到它。
+enum BundledRuntime {
+    static func installIfNeeded() {
+        let manager = FileManager.default
+        guard let documents = manager.urls(for: .documentDirectory, in: .userDomainMask).first,
+              let resources = Bundle.main.resourceURL else { return }
+
+        let source = resources.appendingPathComponent("java_runtimes", isDirectory: true)
+        guard manager.fileExists(atPath: source.path) else { return }
+
+        let runtimeRoot = documents
+            .appendingPathComponent("PocketCraft", isDirectory: true)
+            .appendingPathComponent("runtimes", isDirectory: true)
+        try? manager.createDirectory(at: runtimeRoot, withIntermediateDirectories: true, attributes: nil)
+
+        guard let entries = try? manager.contentsOfDirectory(
+            at: source,
+            includingPropertiesForKeys: nil,
+            options: [.skipsHiddenFiles]
+        ) else { return }
+
+        for entry in entries {
+            let destination = runtimeRoot.appendingPathComponent(entry.lastPathComponent, isDirectory: true)
+            if manager.fileExists(atPath: destination.path) { continue }
+            try? manager.copyItem(at: entry, to: destination)
+        }
     }
 }
 
@@ -79,10 +110,12 @@ struct RootTabView: View {
         TabView {
             LibraryView()
                 .tabItem { Label("实例", systemImage: "square.grid.2x2.fill") }
+            DownloadView()
+                .tabItem { Label("下载", systemImage: "arrow.down.circle.fill") }
+            MultiplayerView()
+                .tabItem { Label("联机", systemImage: "antenna.radiowaves.left.and.right") }
             AccountsView()
                 .tabItem { Label("账号", systemImage: "person.crop.circle.fill") }
-            RuntimeView()
-                .tabItem { Label("运行时", systemImage: "cpu.fill") }
             SettingsView()
                 .tabItem { Label("设置", systemImage: "gearshape.fill") }
         }
