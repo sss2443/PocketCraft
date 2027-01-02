@@ -11,6 +11,10 @@ struct DownloadView: View {
     @State private var targetInstanceID: UUID?
     @State private var selectedProject: ModrinthSearchResponse.Hit?
 
+    @State private var worldURL = ""
+    @State private var worldMessage: String?
+    @State private var worldBusy = false
+
     private var targetInstance: GameInstance? {
         if let id = targetInstanceID, let found = store.instances.first(where: { $0.id == id }) {
             return found
@@ -29,6 +33,7 @@ struct DownloadView: View {
                         kindCard
                         searchCard
                         resultList
+                        worldCard
                     }
                     .padding(18)
                 }
@@ -64,7 +69,7 @@ struct DownloadView: View {
                     .font(.caption2)
                     .foregroundColor(store.runtimes.isEmpty ? PCTheme.warning : PCTheme.accent)
             }
-            Text("安装包已内置 java-17（首次启动自动释放到 Documents/PocketCraft/runtimes）。没有图形层，认得出运行时也看不到游戏画面。")
+            Text("安装包里带了 Java 8 / 17 / 21 / 25 四套运行时，首次启动直接挂到 Documents/PocketCraft/runtimes。图形层还没接，所以认得出运行时也看不到画面。")
                 .font(.caption)
                 .foregroundColor(PCTheme.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -83,7 +88,7 @@ struct DownloadView: View {
 
     private var targetCard: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("安装到哪个实例").font(.subheadline.weight(.semibold)).foregroundColor(.white)
+            Text("作用到哪个实例").font(.subheadline.weight(.semibold)).foregroundColor(.white)
             if store.instances.isEmpty {
                 Text("还没有实例，先回「实例」页建一个")
                     .font(.caption)
@@ -201,6 +206,94 @@ struct DownloadView: View {
             }
         }
     }
+
+    private var worldCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: "map").foregroundColor(PCTheme.accent)
+                Text("地图 / 存档").font(.subheadline.weight(.semibold)).foregroundColor(.white)
+                Spacer()
+            }
+            Text("Modrinth 没有地图分类（它只收 mod / modpack / 资源包 / 光影 / 数据包），CurseForge 的目录接口需要 API key 且被 Cloudflare 挡在外面。所以这里不摆假目录：填一个 .zip 直链，下完解包进 saves/。")
+                .font(.caption2)
+                .foregroundColor(PCTheme.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            HStack(spacing: 8) {
+                TextField("https://…/map.zip", text: $worldURL)
+                    .textFieldStyle(PlainTextFieldStyle())
+                    .padding(9)
+                    .background(PCTheme.surfaceRaised)
+                    .foregroundColor(.white)
+                    .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    .disableAutocorrection(true)
+                    .autocapitalization(.none)
+
+                Button(action: installWorld) {
+                    if worldBusy {
+                        ProgressView().progressViewStyle(CircularProgressViewStyle(tint: .black))
+                            .frame(width: 54, height: 32)
+                    } else {
+                        Text("安装")
+                            .font(.caption.weight(.semibold))
+                            .frame(width: 54, height: 32)
+                    }
+                }
+                .background(PCTheme.accent)
+                .foregroundColor(.black)
+                .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .disabled(worldBusy || targetInstance == nil)
+            }
+
+            if let worldMessage = worldMessage {
+                Text(worldMessage)
+                    .font(.caption2)
+                    .foregroundColor(PCTheme.accent)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .card()
+    }
+
+    private func installWorld() {
+        guard let instance = targetInstance else {
+            worldMessage = "先建一个实例"
+            return
+        }
+        let raw = worldURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = URL(string: raw), let scheme = url.scheme, scheme.lowercased().hasPrefix("http") else {
+            worldMessage = "填一个 http(s) 的 zip 直链"
+            return
+        }
+        worldBusy = true
+        worldMessage = nil
+
+        Task {
+            do {
+                let temporary = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("pc-map-\(UUID().uuidString).zip")
+                try await HTTPClient.shared.download(url, to: temporary)
+                let name = url.deletingPathExtension().lastPathComponent
+                let destination = try WorldInstaller.install(
+                    archive: temporary,
+                    name: name,
+                    instance: instance,
+                    paths: store.paths
+                )
+                try? FileManager.default.removeItem(at: temporary)
+                await MainActor.run {
+                    self.worldBusy = false
+                    self.worldMessage = "已装到 saves/\(destination.lastPathComponent)"
+                }
+                store.log.append("[地图] \(destination.lastPathComponent) 已安装到 \(instance.name)")
+            } catch {
+                await MainActor.run {
+                    self.worldBusy = false
+                    self.worldMessage = error.localizedDescription
+                }
+            }
+        }
+    }
 }
 
 // MARK: - 资源详情
@@ -276,6 +369,12 @@ struct ResourceDetailView: View {
                 Text("没有实例，先建实例再装")
                     .font(.caption2)
                     .foregroundColor(PCTheme.warning)
+            }
+            if kind == .datapack {
+                Text("数据包是按世界生效的，装进 datapacks/ 之后还要放进 saves/<世界>/datapacks 才会加载。")
+                    .font(.caption2)
+                    .foregroundColor(PCTheme.warning)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .card()
