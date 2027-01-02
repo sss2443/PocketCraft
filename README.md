@@ -89,3 +89,7 @@ CI（`.github/workflows/build.yml`）在 push 到 `main` 时自动跑：抽图�
 ## 安装
 
 未签名 IPA，iOS 15+，arm64。用你惯用的自签工具（SideStore / AltStore / TrollStore）装，装前先确认证书与 Bundle ID `com.pocketcraft.launcher` 对得上。
+
+## 版本说明
+
+`v1.4.x` 起带 CurseForge 目录与地图下载；前面的 `v1.3.x` 只有 Modrinth 四类和 zip 直链。买哪种就装哪个，版本号看 IPA 里的 `CFBundleShortVersionString`（1.4.0）。
