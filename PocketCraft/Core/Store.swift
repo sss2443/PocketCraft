@@ -8,6 +8,8 @@ struct LauncherSettings: Codable {
     var selectedAccountID: UUID?
     var selectedRuntimeID: String?
     var lastVersionRefresh: Date?
+    /// CurseForge 的 API Key（用户自己填，不写在仓库里）
+    var curseForgeAPIKey: String?
 }
 
 struct PersistedState: Codable {
@@ -80,6 +82,21 @@ final class LauncherStore: ObservableObject {
 
     func refreshRuntimes() {
         runtimes = RuntimeCatalog.scan(paths.runtimes)
+    }
+
+    // MARK: - 第三方资源目录
+
+    var curseForgeKey: String? {
+        guard let key = settings.curseForgeAPIKey?.trimmingCharacters(in: .whitespacesAndNewlines), !key.isEmpty else {
+            return nil
+        }
+        return key
+    }
+
+    func setCurseForgeKey(_ key: String?) {
+        let trimmed = key?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        settings.curseForgeAPIKey = trimmed.isEmpty ? nil : trimmed
+        save()
     }
 
     // MARK: - 账号

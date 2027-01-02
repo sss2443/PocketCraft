@@ -6,6 +6,7 @@ enum LauncherError: LocalizedError {
     case malformed(String)
     case missing(String)
     case runtime(String)
+    case key(String)
 
     var errorDescription: String? {
         switch self {
@@ -13,6 +14,7 @@ enum LauncherError: LocalizedError {
         case let .malformed(what): return "数据解析失败：\(what)"
         case let .missing(what): return "缺少文件：\(what)"
         case let .runtime(what): return "运行时：\(what)"
+        case let .key(what): return "缺少密钥：\(what)"
         }
     }
 }
@@ -39,20 +41,23 @@ final class HTTPClient {
         session = URLSession(configuration: configuration)
     }
 
-    private func makeRequest(_ url: URL) -> URLRequest {
+    private func makeRequest(_ url: URL, headers: [String: String]) -> URLRequest {
         var request = URLRequest(url: url)
         request.setValue("PocketCraft/1.0 (iOS)", forHTTPHeaderField: "User-Agent")
+        for (name, value) in headers {
+            request.setValue(value, forHTTPHeaderField: name)
+        }
         return request
     }
 
-    func fetch(_ url: URL) async throws -> Data {
-        let (data, response) = try await session.data(for: makeRequest(url))
-        try validate(response, url: url)
+    func fetch(_ url: URL, headers: [String: String] = [:]) async throws -> Data {
+        let (data, response) = try await session.data(for: makeRequest(url, headers: headers))
+        try validate(response, url: url, body: data)
         return data
     }
 
-    func fetchJSON<T: Decodable>(_ type: T.Type, from url: URL) async throws -> T {
-        let data = try await fetch(url)
+    func fetchJSON<T: Decodable>(_ type: T.Type, from url: URL, headers: [String: String] = [:]) async throws -> T {
+        let data = try await fetch(url, headers: headers)
         do {
             return try JSONDecoder().decode(T.self, from: data)
         } catch {
@@ -60,9 +65,9 @@ final class HTTPClient {
         }
     }
 
-    func download(_ url: URL, to destination: URL) async throws {
-        let (temporary, response) = try await session.download(for: makeRequest(url))
-        try validate(response, url: url)
+    func download(_ url: URL, to destination: URL, headers: [String: String] = [:]) async throws {
+        let (temporary, response) = try await session.download(for: makeRequest(url, headers: headers))
+        try validate(response, url: url, body: nil)
         let manager = FileManager.default
         try manager.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true, attributes: nil)
         if manager.fileExists(atPath: destination.path) {
@@ -71,12 +76,15 @@ final class HTTPClient {
         try manager.moveItem(at: temporary, to: destination)
     }
 
-    private func validate(_ response: URLResponse, url: URL) throws {
+    private func validate(_ response: URLResponse, url: URL, body: Data?) throws {
         guard let http = response as? HTTPURLResponse else {
             throw LauncherError.http(-1, url.lastPathComponent)
         }
         guard (200..<300).contains(http.statusCode) else {
-            throw LauncherError.http(http.statusCode, url.lastPathComponent)
+            let text = body.flatMap { String(data: $0, encoding: .utf8) }?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let detail = text.isEmpty ? url.lastPathComponent : "\(url.lastPathComponent) · \(text.prefix(180))"
+            throw LauncherError.http(http.statusCode, detail)
         }
     }
 }
