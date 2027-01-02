@@ -26,6 +26,11 @@ struct DownloadView: View {
         return store.instances.first
     }
 
+    private var keyPreview: String {
+        guard let key = store.curseForgeKey else { return "" }
+        return String(key.prefix(6))
+    }
+
     var body: some View {
         NavigationView {
             ZStack {
@@ -109,7 +114,7 @@ struct DownloadView: View {
             }
 
             if store.curseForgeKey == nil {
-                Text("去 console.curseforge.com 登录后进「API Keys」→「Create API Key」拿到一串 key，粘到这里。免费、非商业用途即可。")
+                Text("去 console.curseforge.com 登录后进「API Keys」→「Create API Key」拿一串 key，粘到这里。免费非商业用途即可。")
                     .font(.caption2)
                     .foregroundColor(PCTheme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -134,7 +139,7 @@ struct DownloadView: View {
                     .disabled(keyDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             } else {
-                Text("已配置（\(store.curseForgeKey?.prefix(6) ?? "")…）。地图、模组、资源包、光影、数据包都可以直接搜。")
+                Text("已配置（\(keyPreview)…），地图 / 模组 / 资源包 / 光影 / 数据包都能直接搜。")
                     .font(.caption2)
                     .foregroundColor(PCTheme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -670,9 +675,6 @@ struct ResourceDetailView: View {
                 self.versions = list
                 self.installed = snapshot
                 self.isLoading = false
-                if list.isEmpty {
-                    self.message = nil
-                }
             }
         } catch {
             await MainActor.run {
@@ -696,10 +698,11 @@ struct ResourceDetailView: View {
                     paths: store.paths,
                     key: store.curseForgeKey
                 )
+                let isWorld = kind == .world
                 await MainActor.run {
                     self.workingID = nil
                     self.installed.insert(version.fileName)
-                    self.message = kind == .world
+                    self.message = isWorld
                         ? "已装到 saves/\(target.lastPathComponent)"
                         : "已放到 \(kind.directory)/\(target.lastPathComponent)"
                 }
